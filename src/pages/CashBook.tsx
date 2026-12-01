@@ -185,12 +185,13 @@ export function CashBook() {
     let run = 0;
     const groups = months.map((m) => {
       const p = { month: m, year: period.year };
-      // Seed the running balance from each month's opening, but NEVER show the
-      // "Opening Balance" row (the client doesn't want that line). Only real
-      // transactions are listed; the balance still carries across months.
+      // Start each month FROM its opening (the balance carried in), but NEVER
+      // show the "Opening Balance" row (the client doesn't want that line). The
+      // opening already contains every earlier month, so it must replace `run`,
+      // not be added to it — adding counted all prior months again each month.
       const rows = computeLedger(data, viewParty, p)
         .filter((e) => {
-          if (e.refType === 'opening') { run += e.debit - e.credit; return false; }
+          if (e.refType === 'opening') { run = e.debit - e.credit; return false; }
           return true;
         })
         .map((e) => {

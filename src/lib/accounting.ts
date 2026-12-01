@@ -149,8 +149,21 @@ export function yearDataset(data: DataSet, year: number): DataSet {
   const p = YEAR_PERIOD(year);
   const keep = <T extends { month: number; year: number }>(rows: T[] | undefined): T[] =>
     (rows ?? []).filter((r) => r.year === year).map((r) => ({ ...r, month: p.month, year }));
+  // Every record of the year is stamped into December, so the year must OPEN
+  // from where the previous year closed. Left alone, it opened from the real
+  // November snapshot — which already includes the whole year — and then added
+  // the whole year again: once November was closed every full-year balance,
+  // ledger and stock figure came out double.
+  const before: Period = { month: 12, year: year - 1 };
+  const carriedIn: MonthlyClosing = {
+    id: `${year}-carry-in`, month: 11, year, closedAt: 0, closedBy: 'yearDataset',
+    stockSnapshot: computeStock(data, before),
+    partyBalances: computePartyBalances(data, before).map((b) => ({ partyId: b.partyId, balance: b.balance })),
+    summary: {} as MonthlyClosing['summary'],
+  };
   return {
     ...data,
+    closings: [carriedIn],
     purchases: keep(data.purchases),
     sales: keep(data.sales),
     cash: keep(data.cash),
