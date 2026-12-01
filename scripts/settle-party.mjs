@@ -69,11 +69,6 @@ console.log(`Rows      : ${cash.filter((c) => c.partyId === party.id).length} ca
 console.log(`Balance   : ${balance.toFixed(2)}  → ${balance < 0 ? `PAYABLE ${Math.abs(balance).toFixed(2)}` : `RECEIVABLE ${balance.toFixed(2)}`}`);
 
 if (Math.abs(balance) < 0.005) { console.log('\nAlready zero — nothing to do.'); process.exit(0); }
-if (adjustments.some((a) => a.partyId === party.id && a.settlement)) {
-  console.log('\nA settlement already exists for this party. Refusing to add a second.');
-  console.log('Delete the existing one first if you meant to redo it.');
-  process.exit(1);
-}
 
 // Latest month any movement landed in — settle there so earlier months clear too.
 const last = rows.reduce((m, r) => Math.max(m, r.year * 12 + r.month), 0);
@@ -81,6 +76,15 @@ const year = Math.floor((last - 1) / 12), month = last - year * 12;
 const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
 const date = dateArg || `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 const [dy, dm] = [Number(date.slice(0, 4)), Number(date.slice(5, 7))];
+
+// One settlement per party per month. Earlier months' settlements are expected
+// (an expense ledger is cleared every month-end); a second one in the SAME month
+// would double-count.
+if (adjustments.some((a) => a.partyId === party.id && a.settlement && a.month === dm && a.year === dy)) {
+  console.log(`\nA settlement for ${date.slice(0, 7)} already exists for this party. Refusing to add a second.`);
+  console.log('Delete the existing one first if you meant to redo it.');
+  process.exit(1);
+}
 
 // Payable (negative) → paying reduces what we owe → POSITIVE adjustment, and vice versa.
 const rec = {
