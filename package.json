@@ -1,7 +1,7 @@
 {
   "name": "bond-ledger-os",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.8",
   "type": "module",
   "description": "Bond Ledger OS — Premium Prize Bond / Bond Trading Accounting Software",
   "author": "USAMA RAZA",
