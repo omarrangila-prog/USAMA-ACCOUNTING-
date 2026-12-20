@@ -9,13 +9,15 @@ import { TradeModal, CashModal } from '@/components/TransactionModals';
 import { EditTransactionModal } from '@/pages/EditTransactionModal';
 import { usePrintConfirm } from '@/components/ui/PrintConfirm';
 import { useWhatsAppSend } from '@/components/ui/WhatsAppSend';
-import { buildPartyLedgerYearDoc } from '@/lib/reportBuilder';
+import { buildPartyLedgerRangeDoc } from '@/lib/reportBuilder';
+import { LedgerRangeDialog, type LedgerAction } from '@/components/ui/LedgerRangeDialog';
 import type { CashDirection, Purchase, Sale } from '@/types';
 import {
   computeTransactionBook,
   computeCashBookSummary,
   computeBondMovement,
   computeLedger,
+  computeLedgerRange,
   partyTradeTotals,
   type TxnBookType,
   type TxnBookRow,
@@ -240,36 +242,37 @@ export function CashBook() {
     }
   };
 
-  /** Print / download the currently-viewed single party's ledger. ALWAYS the
-   *  FULL YEAR (every month for that party in one statement), regardless of the
-   *  month selected in the top bar — so the PDF is never empty just because the
-   *  party's activity is in a different month than the one being viewed. */
-  const partyLedgerFile = () => {
-    const pn = data.parties.find((p) => p.id === viewParty)?.name ?? 'party';
-    return `ledger-${pn}-FY${period.year}.pdf`;
-  };
-  const makeLedgerDoc = () => buildPartyLedgerYearDoc(data, settings, period.year, viewParty);
-  const printPartyLedger = () => {
-    if (!viewParty) return;
-    printConfirm.print({ makeDoc: makeLedgerDoc, fileName: partyLedgerFile() });
-  };
-  const downloadPartyLedger = () => {
-    if (!viewParty) return;
-    makeLedgerDoc().save(partyLedgerFile());
-    toast.success('Ledger PDF downloaded');
-  };
-  /**
-   * Send this party their own statement on WhatsApp. Their saved phone number
-   * is passed through, so on desktop the chat opens on THEM rather than making
-   * the user hunt for the contact.
-   */
-  const whatsappPartyLedger = () => {
-    if (!viewParty) return;
+  /** Print / download / WhatsApp the selected party's ledger. Each opens the
+   *  period picker first, and the statement then holds ONLY the dates chosen —
+   *  these used to send the whole year whatever was selected. */
+  const [ledgerAction, setLedgerAction] = useState<LedgerAction | null>(null);
+  const partyEarliest = useMemo(() => {
+    if (!viewParty) return defaultDateForPeriod(period);
+    const dates = [
+      ...data.cash.filter((r) => r.partyId === viewParty).map((r) => r.date),
+      ...(data.partyAdjustments ?? []).filter((r) => r.partyId === viewParty).map((r) => r.date),
+      ...data.sales.filter((r) => r.partyId === viewParty).map((r) => r.date),
+      ...data.purchases.filter((r) => r.partyId === viewParty).map((r) => r.date),
+    ].sort();
+    return dates[0] ?? defaultDateForPeriod(period);
+  }, [viewParty, data, period]);
+  const ledgerCount = useMemo(
+    () => (from: string, to: string) => (viewParty ? computeLedgerRange(data, viewParty, from, to).entries.length : 0),
+    [viewParty, data]
+  );
+  const runLedgerAction = (from: string, to: string) => {
+    const action = ledgerAction;
+    setLedgerAction(null);
+    if (!viewParty || !action) return;
     const party = data.parties.find((p) => p.id === viewParty);
-    whatsapp.send({
-      makeDoc: makeLedgerDoc,
-      fileName: partyLedgerFile(),
-      message: `${party?.name ?? 'Party'} — Ledger (FY ${period.year})\n${settings.businessName || 'USAMA RAZA'}`,
+    const span = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
+    const fileName = `ledger-${party?.name ?? 'party'}-${from}_to_${to}.pdf`;
+    const makeDoc = () => buildPartyLedgerRangeDoc(data, settings, viewParty, from, to);
+    if (action === 'print') printConfirm.print({ makeDoc, fileName });
+    else if (action === 'pdf') { makeDoc().save(fileName); toast.success('Ledger PDF downloaded'); }
+    else whatsapp.send({
+      makeDoc, fileName,
+      message: `${party?.name ?? 'Party'} — Ledger (${span})\n${settings.businessName || 'USAMA RAZA'}`,
       toName: party?.name,
       toPhone: party?.phone,
     });
@@ -356,13 +359,13 @@ export function CashBook() {
                 <button className={cx(!ledgerYearView && 'active')} onClick={() => setLedgerYearView(false)}>This Month</button>
                 <button className={cx(ledgerYearView && 'active')} onClick={() => setLedgerYearView(true)}>Full Year</button>
               </div>
-              <button className="btn btn-sm" title="Print this party's ledger" onClick={printPartyLedger}>
+              <button className="btn btn-sm" title="Print this party's ledger" onClick={() => setLedgerAction('print')}>
                 <Icon name="print" size={15} /> Print
               </button>
-              <button className="btn btn-sm" title="Download this party's ledger PDF" onClick={downloadPartyLedger}>
+              <button className="btn btn-sm" title="Download this party's ledger PDF" onClick={() => setLedgerAction('pdf')}>
                 <Icon name="pdf" size={15} /> PDF
               </button>
-              <button className="btn btn-sm btn-wa" title="Send this party's ledger on WhatsApp" onClick={whatsappPartyLedger}>
+              <button className="btn btn-sm btn-wa" title="Send this party's ledger on WhatsApp" onClick={() => setLedgerAction('whatsapp')}>
                 <Icon name="whatsapp" size={15} /> WhatsApp
               </button>
             </div>
@@ -581,6 +584,14 @@ export function CashBook() {
         confirmLabel="Delete" danger
         onConfirm={doDelete}
         onCancel={() => setToDelete(null)}
+      />
+      <LedgerRangeDialog
+        action={ledgerAction}
+        partyName={data.parties.find((p) => p.id === viewParty)?.name ?? ''}
+        earliest={partyEarliest}
+        countIn={ledgerCount}
+        onConfirm={runLedgerAction}
+        onClose={() => setLedgerAction(null)}
       />
       {printConfirm.dialog}
       {whatsapp.dialog}

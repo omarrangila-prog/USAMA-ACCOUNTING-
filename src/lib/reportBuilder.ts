@@ -12,6 +12,7 @@ import {
   computeTrialBalance,
   computeDashboard,
   computeLedger,
+  computeLedgerRange,
   describePurchase,
   describeSale,
   saleProfitLive,
@@ -415,6 +416,52 @@ export function buildReportDoc(
 /** Build + download a single party's ledger statement PDF (one month). */
 export function buildPartyLedgerDoc(data: DataSet, settings: Settings, period: Period, partyId: string) {
   return buildReportDoc(data, settings, period, 'ledger', partyId);
+}
+
+/**
+ * One party's statement for exactly the chosen dates — what Print, PDF and
+ * WhatsApp send from the Cash Book. The first balance starts from the balance
+ * carried in before `from`, shown with the closing balance in the summary line,
+ * so a 7-day statement still reads correctly on its own.
+ */
+export function buildPartyLedgerRangeDoc(
+  data: DataSet, settings: Settings, partyId: string, from: string, to: string,
+) {
+  const party = data.parties.find((p) => p.id === partyId);
+  const { opening, entries } = computeLedgerRange(data, partyId, from, to);
+  const bal = (n: number) => `${formatNumber(Math.abs(n))} ${n >= 0 ? '(+)' : '(-)'}`;
+  let running = opening;
+  const rows = entries.map((e) => {
+    running += e.debit - e.credit;
+    const tafseel = e.memo ? `${e.description} — ${money(e.memo)}` : e.description;
+    return [
+      formatDate(e.date), tafseel,
+      e.debit ? formatNumber(e.debit) : '-',
+      e.credit ? formatNumber(e.credit) : '-',
+      bal(running),
+    ];
+  });
+  const totalDebit = entries.reduce((a, e) => a + e.debit, 0);
+  const totalCredit = entries.reduce((a, e) => a + e.credit, 0);
+  const span = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
+  return buildReportPdf({
+    title: `${party?.name ?? 'Party'} — Ledger (${span})`,
+    settings,
+    month: Number(to.slice(5, 7)),
+    year: Number(to.slice(0, 4)),
+    summary: [
+      { label: 'Opening Balance', value: bal(opening) },
+      { label: 'Closing Balance', value: bal(running) },
+      { label: 'Entries', value: String(entries.length) },
+    ],
+    sections: [{
+      title: `${party?.name ?? 'Party'} Statement · ${span}`,
+      head: ['Date', 'Tafseel', 'Debit (-)', 'Credit (+)', 'Balance'],
+      rows,
+      foot: ['', 'Total', formatNumber(totalDebit), formatNumber(totalCredit), bal(running)],
+      numericCols: [2, 3, 4],
+    }],
+  });
 }
 
 /**

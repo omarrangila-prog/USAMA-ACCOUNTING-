@@ -1022,6 +1022,46 @@ export function describeAdjustment(a: PartyAdjustment): string {
   return a.amount > 0 ? 'Receivable added' : 'Payable added';
 }
 
+/**
+ * A party's ledger between two dates (inclusive), for statements sent or printed
+ * for a chosen period — "last 7 days", "1 month", a custom from/to.
+ *
+ * `opening` is the balance carried INTO `from`: the party's own opening plus every
+ * cash movement and adjustment dated before it. Balances are plain sums, so this
+ * equals what the month-end snapshots hold. `entries` are the rows dated inside
+ * the range, oldest first, built by computeLedger so their wording is identical
+ * to the on-screen ledger.
+ */
+export function computeLedgerRange(
+  data: DataSet,
+  partyId: string,
+  from: string,
+  to: string
+): { opening: number; entries: LedgerEntry[] } {
+  const party = data.parties.find((p) => p.id === partyId);
+  if (!party || from > to) return { opening: 0, entries: [] };
+  const snap = data.opening?.parties?.find((o) => o.partyId === partyId);
+  let opening = snap ? snap.balance : party.openingBalance ?? 0;
+  data.cash
+    .filter((c) => c.partyId === partyId && c.date < from)
+    .forEach((c) => { opening += c.direction === 'received' ? c.amount : -c.amount; });
+  (data.partyAdjustments ?? [])
+    .filter((a) => a.partyId === partyId && a.date < from)
+    .forEach((a) => { opening += a.amount; });
+
+  const entries: LedgerEntry[] = [];
+  const startKey = Number(from.slice(0, 4)) * 12 + Number(from.slice(5, 7));
+  const endKey = Number(to.slice(0, 4)) * 12 + Number(to.slice(5, 7));
+  for (let k = startKey; k <= endKey; k++) {
+    const year = Math.floor((k - 1) / 12);
+    const month = k - year * 12;
+    computeLedger(data, partyId, { month, year })
+      .filter((e) => e.refType !== 'opening' && e.date >= from && e.date <= to)
+      .forEach((e) => entries.push(e));
+  }
+  return { opening: round2(opening), entries };
+}
+
 /** Build a full ledger for a specific party in a period. */
 export function computeLedger(
   data: DataSet,
